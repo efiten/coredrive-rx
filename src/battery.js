@@ -23,7 +23,7 @@ export function batteryDue(lastAskAt, now) {
   return lastAskAt == null || now - lastAskAt >= BATTERY_POLL_MS;
 }
 
-// A board without battery sensing reports 0 mV: show nothing rather than "0.00 V".
+// 0 mV is no reading: show nothing rather than "0.00 V".
 export function batteryText(mv) {
   return mv ? (mv / 1000).toFixed(2) + ' V' : '';
 }

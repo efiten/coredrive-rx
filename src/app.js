@@ -1129,7 +1129,8 @@ function renderMsgChip() {
 
 function onBatteryFrame(dv) {
   const mv = parseBattery(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
-  if (mv == null) return;
+  // A reply to the last request can land after disconnectAll reset state.batt.
+  if (mv == null || !state.connected) return;
   state.batt.mv = mv;
   renderBattery();
 }
