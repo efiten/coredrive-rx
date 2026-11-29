@@ -1132,7 +1132,7 @@ function onBatteryFrame(dv) {
   // A reply to the last request can land after disconnectAll reset state.batt.
   if (mv == null || !state.connected) return;
   state.batt.mv = mv;
-  renderBattery();
+  renderBattery(true);
 }
 
 // Not while signing: the sign exchange reads every reply in order.
@@ -1142,13 +1142,19 @@ function batteryTick(now) {
   state.transport.send(buildBatteryRequest()).catch((e) => dbg('battery query failed: ' + e.message, 'no'));
 }
 
-function renderBattery() {
-  const text = batteryText(state.batt.mv);
-  els('sBatt').textContent = text ? '🔋 ' + text : '';
+// linkUp false greys the reading and marks it "last known": a companion that died of an
+// empty battery would otherwise keep showing its last voltage as if it were current.
+function renderBattery(linkUp) {
+  const stale = !linkUp;
+  const text = batteryText(state.batt.mv, stale);
+  const strip = els('sBatt');
+  strip.textContent = text ? '🔋 ' + text : '';
+  strip.classList.toggle('stale', stale);
   els('sBattSep').style.display = text ? '' : 'none';
-  const warn = batteryWarning(state.batt.mv);
+  const warn = batteryWarning(state.batt.mv, stale);
   const el = els('battchip');
   el.textContent = warn;
+  el.classList.toggle('stale', stale);
   el.style.display = warn ? 'block' : 'none';
 }
 
@@ -1454,6 +1460,7 @@ function monitorTick() {
   if (dec.fire && !state.signing) { fireDiscover(now); renderDiscoverStatus(discoverDecision(now, state.lastHeardAt, state.lastFireAt, state.paused, linkUp)); }
   else renderDiscoverStatus(dec);
   renderLinkChip(now);
+  renderBattery(linkUp);
   // Only the radio work waits for the link. The renders below keep running, so the
   // time-relative labels keep counting instead of freezing at the moment of the drop.
   if (linkUp) {
@@ -2117,7 +2124,7 @@ async function disconnectAll(keepProgress) {
   state.msg.channelsTried = false;
   renderMsgChip();
   state.batt = { mv: null, askedAt: null }; // the next companion may be another board
-  renderBattery();
+  renderBattery(false);
   state.motion = null;
   state.paused = false;
   renderPauseChip();

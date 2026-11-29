@@ -29,10 +29,17 @@ test('asks right away, then once per poll interval', () => {
   assert.equal(batteryDue(1000, 1000 + BATTERY_POLL_MS), true);
 });
 
-test('shows volts with two decimals, nothing for a board without sensing', () => {
+test('shows volts with two decimals, nothing for 0 mV', () => {
   assert.equal(batteryText(3920), '3.92 V');
   assert.equal(batteryText(0), '');
   assert.equal(batteryText(null), '');
+});
+
+test('marks the reading as last known while the link is down', () => {
+  assert.equal(batteryText(3920, true), '3.92 V (last known)');
+  assert.equal(batteryText(0, true), '');
+  assert.match(batteryWarning(3300, true), /3\.30 V \(last known\)/);
+  assert.equal(batteryWarning(4100, true), '');
 });
 
 test('warns only below the threshold, never for 0 mV', () => {

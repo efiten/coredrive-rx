@@ -23,12 +23,14 @@ export function batteryDue(lastAskAt, now) {
   return lastAskAt == null || now - lastAskAt >= BATTERY_POLL_MS;
 }
 
-// 0 mV is no reading: show nothing rather than "0.00 V".
-export function batteryText(mv) {
-  return mv ? (mv / 1000).toFixed(2) + ' V' : '';
+// 0 mV is no reading: show nothing rather than "0.00 V". stale: the link is down, so the
+// value is the last one the companion sent, not its voltage now.
+export function batteryText(mv, stale) {
+  if (!mv) return '';
+  return (mv / 1000).toFixed(2) + ' V' + (stale ? ' (last known)' : '');
 }
 
-export function batteryWarning(mv) {
+export function batteryWarning(mv, stale) {
   if (!mv || mv >= BATTERY_LOW_MV) return '';
-  return '🔋 Companion battery low: ' + batteryText(mv) + '. Charge it soon, capture stops when it dies.';
+  return '🔋 Companion battery low: ' + batteryText(mv, stale) + '. Charge it soon, capture stops when it dies.';
 }

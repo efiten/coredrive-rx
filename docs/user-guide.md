@@ -136,7 +136,8 @@ The screenshots below were made with made-up demo data, not a real drive.
   diagnostics only) when the deployment has full RF logging on.
 - Status strip: GPS accuracy, receptions waiting to upload ("pending"), upload health and the age
   of the last upload, packets per minute, and the companion's battery voltage (asked once a
-  minute over Bluetooth; not shown when the companion reports 0 V).
+  minute over Bluetooth; not shown when the companion reports 0 V). While the link is down it is
+  greyed out and marked "last known".
 - **Last reception:** SNR of the latest reception on a meter with a peak marker.
 - **Recently heard nodes** with their latest SNR.
 - A red warning when receptions are queued but not uploading, and a "Paused, stationary" line when

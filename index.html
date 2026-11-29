@@ -46,6 +46,7 @@
     .linkchip { display: none; background: var(--linkchip-bg); color: var(--linkchip-text); border: 2px solid var(--linkchip-border); border-radius: 8px; padding: 12px 14px; font-size: 15px; font-weight: 700; line-height: 1.35;
       position: fixed; z-index: 1001; left: calc(12px + var(--inset-left)); right: calc(12px + var(--inset-right)); top: calc(8px + var(--inset-top)); box-shadow: 0 2px 12px var(--updchip-shadow); }
     .battchip { display: none; background: var(--bgchip-bg); color: var(--bgchip-text); border: 1px solid var(--bgchip-border); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 13px; font-weight: 600; }
+    #sBatt.stale, .battchip.stale { opacity: .55; }
     body.has-updchip { padding-bottom: calc(130px + var(--inset-bottom)); }
     .bgchip { display: none; cursor: pointer; background: var(--bgchip-bg); color: var(--bgchip-text); border: 1px solid var(--bgchip-border); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
     dialog.tip { max-width: 420px; width: calc(100% - 48px); box-sizing: border-box; background: var(--tip-bg); color: var(--tip-text); border: 1px solid var(--tip-border); border-radius: 10px; padding: 16px; font-size: 14px; line-height: 1.45; }
