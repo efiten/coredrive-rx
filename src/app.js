@@ -38,6 +38,7 @@ import { accountView } from './accountview.js';
 import { signWithCompanion } from './companionsign.js';
 import { buildRfLogRecord } from './capture.js';
 import { heardKeyAfterVerify } from './advertsig.js';
+import { buildBatteryRequest, parseBattery, batteryDue, batteryText, batteryWarning } from './battery.js';
 import { buildStatsRequest, parseStats, mergeSample, nextSampleDelay, resumeDelay, rfSampleDue, STATS_CORE, STATS_RADIO, STATS_PACKETS } from './rfstats.js';
 import { buildRegionsRequest, buildOwnerRequest, parseRegionsResponse, parseOwnerResponse, parseSentAck, parseSendRefusal } from './regionreq.js';
 import { nextAskKind, settledSet, settle } from './asknext.js';
@@ -78,6 +79,8 @@ const state = {
   // channels: the companion's channel slots ({ idx, key, hashByte }), read once per
   // connection; the MeshCore app cannot change them while we hold the link.
   msg: { notify: false, sound: false, wait: createMsgWait(), ownTags: new Set(), chain: Promise.resolve(), channels: [], channelsTried: false },
+  // Companion battery (src/battery.js): last reported millivolts and when it was asked.
+  batt: { mv: null, askedAt: null },
   // monitor counters / state
   rxTotal: 0, rfLogged: 0, nodeKeys: [], hexCells: new Set(), rxTimes: [],
   lastUploadAt: null, brokerState: 'offline',
@@ -1124,6 +1127,30 @@ function renderMsgChip() {
   el.style.display = 'block';
 }
 
+function onBatteryFrame(dv) {
+  const mv = parseBattery(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
+  if (mv == null) return;
+  state.batt.mv = mv;
+  renderBattery();
+}
+
+// Not while signing: the sign exchange reads every reply in order.
+function batteryTick(now) {
+  if (state.signing || !batteryDue(state.batt.askedAt, now)) return;
+  state.batt.askedAt = now;
+  state.transport.send(buildBatteryRequest()).catch((e) => dbg('battery query failed: ' + e.message, 'no'));
+}
+
+function renderBattery() {
+  const text = batteryText(state.batt.mv);
+  els('sBatt').textContent = text ? '🔋 ' + text : '';
+  els('sBattSep').style.display = text ? '' : 'none';
+  const warn = batteryWarning(state.batt.mv);
+  const el = els('battchip');
+  el.textContent = warn;
+  el.style.display = warn ? 'block' : 'none';
+}
+
 function renderLinkChip(now) {
   const warn = linkDownWarning(state.linkDownAt, now);
   const el = els('linkchip');
@@ -1435,6 +1462,7 @@ function monitorTick() {
     regionTick(now);
     pingTick(now);
     msgTick();
+    batteryTick(now);
     // A session that started without config must be able to heal without a restart:
     // retry once a minute (not per tick) for as long as it is missing.
     if (!getConfig() && (state.lastConfigTryAt == null || now - state.lastConfigTryAt >= 60000)) {
@@ -1874,6 +1902,7 @@ async function connectAll() {
     state.transport.onFrame(processFrame);
     state.transport.onFrame(onMsgWaitingFrame);
     state.transport.onFrame(onRegionsFrame); // no-op unless a region request is in flight
+    state.transport.onFrame(onBatteryFrame);
     state.transport.onFrame(() => catchUp());
     state.transport.onStatus((s) => {
       state.bleEpoch++;
@@ -2086,6 +2115,8 @@ async function disconnectAll(keepProgress) {
   state.msg.channels = [];
   state.msg.channelsTried = false;
   renderMsgChip();
+  state.batt = { mv: null, askedAt: null }; // the next companion may be another board
+  renderBattery();
   state.motion = null;
   state.paused = false;
   renderPauseChip();
