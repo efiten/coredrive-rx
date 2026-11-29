@@ -38,6 +38,7 @@ import { accountView } from './accountview.js';
 import { signWithCompanion } from './companionsign.js';
 import { buildRfLogRecord } from './capture.js';
 import { heardKeyAfterVerify } from './advertsig.js';
+import { buildBatteryRequest, parseBattery, batteryDue, batteryText, batteryWarning } from './battery.js';
 import { buildStatsRequest, parseStats, mergeSample, nextSampleDelay, resumeDelay, rfSampleDue, STATS_CORE, STATS_RADIO, STATS_PACKETS } from './rfstats.js';
 import { buildRegionsRequest, buildOwnerRequest, parseRegionsResponse, parseOwnerResponse, parseSentAck, parseSendRefusal } from './regionreq.js';
 import { nextAskKind, settledSet, settle } from './asknext.js';
@@ -78,6 +79,8 @@ const state = {
   // channels: the companion's channel slots ({ idx, key, hashByte }), read once per
   // connection; the MeshCore app cannot change them while we hold the link.
   msg: { notify: false, sound: false, wait: createMsgWait(), ownTags: new Set(), chain: Promise.resolve(), channels: [], channelsTried: false },
+  // Companion battery (src/battery.js): last reported millivolts and when it was asked.
+  batt: { mv: null, askedAt: null },
   // monitor counters / state
   rxTotal: 0, rfLogged: 0, nodeKeys: [], hexCells: new Set(), rxTimes: [],
   lastUploadAt: null, brokerState: 'offline',
@@ -1124,6 +1127,37 @@ function renderMsgChip() {
   el.style.display = 'block';
 }
 
+function onBatteryFrame(dv) {
+  const mv = parseBattery(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength));
+  // A reply to the last request can land after disconnectAll reset state.batt.
+  if (mv == null || !state.connected) return;
+  state.batt.mv = mv;
+  renderBattery(true);
+}
+
+// Not while signing: the sign exchange reads every reply in order.
+function batteryTick(now) {
+  if (state.signing || !batteryDue(state.batt.askedAt, now)) return;
+  state.batt.askedAt = now;
+  state.transport.send(buildBatteryRequest()).catch((e) => dbg('battery query failed: ' + e.message, 'no'));
+}
+
+// linkUp false greys the reading and marks it "last known": a companion that died of an
+// empty battery would otherwise keep showing its last voltage as if it were current.
+function renderBattery(linkUp) {
+  const stale = !linkUp;
+  const text = batteryText(state.batt.mv, stale);
+  const strip = els('sBatt');
+  strip.textContent = text ? '🔋 ' + text : '';
+  strip.classList.toggle('stale', stale);
+  els('sBattSep').style.display = text ? '' : 'none';
+  const warn = batteryWarning(state.batt.mv, stale);
+  const el = els('battchip');
+  el.textContent = warn;
+  el.classList.toggle('stale', stale);
+  el.style.display = warn ? 'block' : 'none';
+}
+
 function renderLinkChip(now) {
   const warn = linkDownWarning(state.linkDownAt, now);
   const el = els('linkchip');
@@ -1426,6 +1460,7 @@ function monitorTick() {
   if (dec.fire && !state.signing) { fireDiscover(now); renderDiscoverStatus(discoverDecision(now, state.lastHeardAt, state.lastFireAt, state.paused, linkUp)); }
   else renderDiscoverStatus(dec);
   renderLinkChip(now);
+  renderBattery(linkUp);
   // Only the radio work waits for the link. The renders below keep running, so the
   // time-relative labels keep counting instead of freezing at the moment of the drop.
   if (linkUp) {
@@ -1435,6 +1470,7 @@ function monitorTick() {
     regionTick(now);
     pingTick(now);
     msgTick();
+    batteryTick(now);
     // A session that started without config must be able to heal without a restart:
     // retry once a minute (not per tick) for as long as it is missing.
     if (!getConfig() && (state.lastConfigTryAt == null || now - state.lastConfigTryAt >= 60000)) {
@@ -1874,6 +1910,7 @@ async function connectAll() {
     state.transport.onFrame(processFrame);
     state.transport.onFrame(onMsgWaitingFrame);
     state.transport.onFrame(onRegionsFrame); // no-op unless a region request is in flight
+    state.transport.onFrame(onBatteryFrame);
     state.transport.onFrame(() => catchUp());
     state.transport.onStatus((s) => {
       state.bleEpoch++;
@@ -2086,6 +2123,8 @@ async function disconnectAll(keepProgress) {
   state.msg.channels = [];
   state.msg.channelsTried = false;
   renderMsgChip();
+  state.batt = { mv: null, askedAt: null }; // the next companion may be another board
+  renderBattery(false);
   state.motion = null;
   state.paused = false;
   renderPauseChip();

@@ -135,11 +135,16 @@ The screenshots below were made with made-up demo data, not a real drive.
 - Counters: distinct nodes, hex cells covered, total receptions, and "RF log" (receptions kept for
   diagnostics only) when the deployment has full RF logging on.
 - Status strip: GPS accuracy, receptions waiting to upload ("pending"), upload health and the age
-  of the last upload, packets per minute.
+  of the last upload, packets per minute, and the companion's battery voltage (asked once a
+  minute over Bluetooth; not shown when the companion reports 0 V). While the link is down it is
+  greyed out and marked "last known".
 - **Last reception:** SNR of the latest reception on a meter with a peak marker.
 - **Recently heard nodes** with their latest SNR.
 - A red warning when receptions are queued but not uploading, and a "Paused, stationary" line when
   you stand still (see below).
+- An amber "Companion battery low" line when the companion reports less than 3.50 V. That threshold
+  is for a single-cell LiPo; the companion does not say which battery it has, so the app shows no
+  percentage.
 - **Last 5 declared scopes:** the regions the most recently asked repeaters said they serve.
 - **Stop & close** (Android app only): stops capturing and closes the app.
 
