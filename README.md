@@ -126,6 +126,32 @@ App side:
   is refused too.
 - The token is a bearer credential until it expires, so serve the broker only over `wss://`.
 
+Example CoreDrive RX `config.json` for this setup (the optional keys of step 5 can be added as
+usual; `mqttUsername` and `mqttPassword` are left out):
+```json
+{
+  "mqttUrl": "wss://mqtt.yourdomain.com",
+  "mqttAuth": "companion-jwt",
+  "mqttTokenAudience": "mqtt.yourdomain.com",
+  "mqttTokenTtlSec": 3600,
+  "resolveUrl": "https://corescope.yourdomain.com/api/nodes/resolve",
+  "corescopeUrl": "https://corescope.yourdomain.com"
+}
+```
+
+and the matching part of the broker's `docker-compose.yml`:
+```yaml
+    environment:
+      - ENABLE_CLIENT_TOPICS=true
+      - AUTH_EXPECTED_AUDIENCE=mqtt.yourdomain.com   # must equal mqttTokenAudience
+```
+
+`mqttUrl` is the broker's WebSocket listener (`MQTT_WS_PORT`, 8883 by default) behind your TLS
+reverse proxy; use `wss://mqtt.yourdomain.com:8883` if TLS terminates on that port instead. The
+broker compares `aud` with `AUTH_EXPECTED_AUDIENCE` as an exact string: a bare host name, no
+`wss://`, port or trailing slash. Leaving `mqttTokenAudience` empty sends no `aud`, which a broker
+with `AUTH_EXPECTED_AUDIENCE` set refuses.
+
 ### 3. CoreScope server
 - Enable the coverage screen via its config flag (see CoreScope docs).
 - Ensure the ingestor subscribes to the client topic (`meshcore/#` or `meshcore/client/#`) so
