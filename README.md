@@ -61,8 +61,11 @@ is **no central server** — you point the app at your own MQTT broker and CoreS
 
 ### 1. Prerequisites
 - A running **CoreScope** deployment with its ingestor.
-- An **MQTT broker (EMQX)** reachable over **WSS with a valid TLS certificate** — Web Bluetooth and
+- An **MQTT broker** reachable over **WSS with a valid TLS certificate** — Web Bluetooth and
   PWA install both require a secure (HTTPS) context. Connect via the hostname (not an IP).
+  Either **EMQX** with a shared publish-only account (step 2), or
+  **[meshcore-mqtt-broker](https://github.com/Dhovin/meshcore-mqtt-broker)**, where each companion
+  logs in with a token it signs itself and no shared password exists (step 2b).
 
 ### 2. EMQX: a publish-only account
 Create a dedicated account and an ACL so a client can only publish to its own topics:
@@ -91,6 +94,64 @@ The app publishes to five subtopics under that prefix:
 
 The app sets `clientId` = the companion's pubkey, so the ACL binds each user to their own topic.
 
+> The shared account cannot prove which companion is publishing: anyone who reads the password
+> from `config.json` can connect with any `clientId` and publish under that companion's topic.
+> Step 2b closes that.
+
+### 2b. meshcore-mqtt-broker: companion-signed tokens (optional, instead of step 2)
+With `"mqttAuth": "companion-jwt"` in `config.json`, the app logs in the way
+[meshcore-mqtt-broker](https://github.com/Dhovin/meshcore-mqtt-broker) authenticates MeshCore
+publishers: username `v1_<PUBKEY>`, password a short-lived token signed by the **companion's own
+Ed25519 key** over BLE (`CMD_SIGN_*`). The private key never leaves the companion, and the broker
+checks that the key that signed the token is the one in the topic `meshcore/client/<pubkey>/…`.
+`mqttUsername` and `mqttPassword` are not used and can be left out.
+
+Broker side:
+- `ENABLE_CLIENT_TOPICS=true`, so it accepts `meshcore/client/*`.
+- `AUTH_EXPECTED_AUDIENCE=<your broker host>` and the same value in `mqttTokenAudience`, so a
+  token signed for your broker is refused by any other.
+- Optionally `AUTH_MAX_TOKEN_AGE_SECONDS=3600` to refuse tokens that live longer than an hour.
+  It applies to every publisher on the broker, observers included, so turn it on only once they
+  all sign tokens with an `exp`.
+
+App side:
+- The companion signs a fresh token on connect, valid for `mqttTokenTtlSec` (default 3600). While
+  the broker link is down it signs a new one once half the lifetime is gone, so the next
+  reconnect is accepted; a session that stays up is never interrupted (the broker checks a token
+  only at connect).
+- **Companion firmware must support signing.** On firmware that cannot, the app says so on the
+  connect screen and in the debug log, keeps capturing, and holds every reception in the queue.
+- The phone's clock sets the token's `iat`/`exp`. A clock behind by more than the lifetime makes
+  every token look expired; with `AUTH_MAX_TOKEN_AGE_SECONDS` set, one more than 5 minutes ahead
+  is refused too.
+- The token is a bearer credential until it expires, so serve the broker only over `wss://`.
+
+Example CoreDrive RX `config.json` for this setup (the optional keys of step 5 can be added as
+usual; `mqttUsername` and `mqttPassword` are left out):
+```json
+{
+  "mqttUrl": "wss://mqtt.yourdomain.com",
+  "mqttAuth": "companion-jwt",
+  "mqttTokenAudience": "mqtt.yourdomain.com",
+  "mqttTokenTtlSec": 3600,
+  "resolveUrl": "https://corescope.yourdomain.com/api/nodes/resolve",
+  "corescopeUrl": "https://corescope.yourdomain.com"
+}
+```
+
+and the matching part of the broker's `docker-compose.yml`:
+```yaml
+    environment:
+      - ENABLE_CLIENT_TOPICS=true
+      - AUTH_EXPECTED_AUDIENCE=mqtt.yourdomain.com   # must equal mqttTokenAudience
+```
+
+`mqttUrl` is the broker's WebSocket listener (`MQTT_WS_PORT`, 8883 by default) behind your TLS
+reverse proxy; use `wss://mqtt.yourdomain.com:8883` if TLS terminates on that port instead. The
+broker compares `aud` with `AUTH_EXPECTED_AUDIENCE` as an exact string: a bare host name, no
+`wss://`, port or trailing slash. Leaving `mqttTokenAudience` empty sends no `aud`, which a broker
+with `AUTH_EXPECTED_AUDIENCE` set refuses.
+
 ### 3. CoreScope server
 - Enable the coverage screen via its config flag (see CoreScope docs).
 - Ensure the ingestor subscribes to the client topic (`meshcore/#` or `meshcore/client/#`) so
@@ -109,6 +170,9 @@ npm install
 npm run build          # outputs static files to dist/
 ```
 Copy the contents of `dist/` to your web root.
+
+Or **(C) run the container image** and skip to step 5b: it serves the site with the settings
+below already in place and writes `config.json` from environment variables.
 
 Either way, serve the files over **HTTPS on a subdomain** (e.g. `rx.yourdomain`). Requirements:
 - **SPA fallback:** unknown paths serve `/index.html` (e.g. nginx `try_files $uri /index.html;`).
@@ -131,7 +195,8 @@ Put a `config.json` in the served directory (next to `index.html`). Start from t
 }
 ```
 > `mqttPassword` is a **publish-only, ACL-constrained** account — it is shipped to browsers, so treat
-> it as shared, not a secret. `resolveUrl` is optional (see CORS below); omit it and the app shows
+> it as shared, not a secret. With `"mqttAuth": "companion-jwt"` (step 2b) there is no password in
+> `config.json` at all; set `mqttTokenAudience` and, optionally, `mqttTokenTtlSec` instead. `resolveUrl` is optional (see CORS below); omit it and the app shows
 > heard-key prefixes instead of node names. `fullRfLog` is optional and **defaults to `true` when the key is absent**; when on,
 > packets the direct-only rule can't attribute (a DIRECT-route path, or noise) are queued and
 > published too, as diagnostic-only rows — never coverage. **This is pure waste unless the CoreScope
@@ -200,6 +265,60 @@ Changing any value later is just a `config.json` edit + page refresh — no rebu
 > firmware version, whether region discovery can transmit at all, and the queue depth. Compare
 > that header against the served `config.json` to spot a client running on something else.
 
+### 5b. Docker / Kubernetes (instead of steps 4 and 5)
+The `Dockerfile` builds the site and serves it with [Caddy](https://caddyserver.com/) on plain
+HTTP port **8080**, with the SPA fallback and cache headers of step 4 already set
+(`docker/Caddyfile`). At startup the container writes `config.json` from **`RX_*` environment
+variables**, so one image serves every deployment. TLS belongs to your ingress or reverse proxy,
+and the app must be reached over HTTPS.
+
+The GitHub workflow `.github/workflows/docker.yml` publishes one multi-arch image for
+`linux/amd64` and `linux/arm64` to GitHub Packages. It runs the unit tests, builds each
+architecture and runs `docker/smoke-test.sh` against it (arm64 under QEMU, checking the container
+really is `aarch64`), and after pushing fails unless the published manifest lists both platforms:
+
+| Event | Tags on `ghcr.io/<owner>/<repo>` |
+|---|---|
+| push to `master` | `latest`, `master`, `sha-<short>` |
+| tag `vX.Y.Z` | `X.Y.Z`, `X.Y`, `sha-<short>` |
+| pull request | both architectures built and smoke-tested, not pushed |
+
+A new package is private on GitHub Packages until you make it public (package settings), or
+your cluster needs a pull secret.
+
+**Environment variables.** Each config key of step 5 has a variable named `RX_` plus the key in
+upper snake case: `mqttUrl` → `RX_MQTT_URL`, `mqttTokenAudience` → `RX_MQTT_TOKEN_AUDIENCE`,
+`fullRfLog` → `RX_FULL_RF_LOG`, and so on; `.env.example` lists them all. Only `RX_MQTT_URL` is
+required. A variable left unset or empty is left out of `config.json`, so the app's default
+applies. Booleans take `true`/`false` and numbers must be numbers: a bad value, a missing
+`RX_MQTT_URL` or an unknown `RX_MQTT_AUTH` stops the container with the variable's name in the
+log, rather than serving a config that silently turns something off.
+`RX_MQTT_PASSWORD_FILE` reads the password from a mounted secret instead of
+`RX_MQTT_PASSWORD`. With no `RX_MQTT_URL` at all, a `config.json` mounted at
+`/etc/coredrive-rx/config.json` (a ConfigMap, say) is served as it is.
+
+**Docker Compose.** `docker-compose.yml` builds the image and passes every `RX_*` variable
+through:
+```bash
+cp .env.example .env     # fill in RX_MQTT_URL and the rest
+docker compose up -d --build
+```
+Set `RX_IMAGE=ghcr.io/<owner>/<repo>:latest` in `.env` to run the published image instead
+(`docker compose pull && docker compose up -d`).
+
+**Kubernetes.** The image runs as uid/gid **10001** and writes only `/etc/coredrive-rx`
+(`config.json`) and Caddy's `/config` and `/data`. With `readOnlyRootFilesystem: true`, mount
+an `emptyDir` on each of those three and set `fsGroup: 10001`. Probe `GET /` on port 8080; the
+image's own `HEALTHCHECK` does the same.
+
+Check an image locally the way CI does (needs `curl` and `jq`):
+```bash
+docker build -t coredrive-rx:smoke . && bash docker/smoke-test.sh coredrive-rx:smoke
+```
+To check the arm64 image on an amd64 machine, install QEMU binfmt handlers first, then build
+with `docker buildx build --platform linux/arm64 --load -t coredrive-rx:smoke-arm64 .` and run
+`SMOKE_PLATFORM=linux/arm64 bash docker/smoke-test.sh coredrive-rx:smoke-arm64`.
+
 ### 6. CORS (optional, for node names)
 The app calls CoreScope's `GET /api/nodes/resolve?prefix=…` cross-origin. Set `resolveUrl` to either:
 - a **CORS-enabled reverse-proxy** location in front of the CoreScope API (adds
@@ -257,6 +376,11 @@ The APK carries no deployment. On first start the app asks for the URL of a Core
 deployment (for example `https://rx.on8ar.eu`) under Settings, reads that deployment's
 `config.json` and keeps the last good copy for starts without network (`src/deployment.js`).
 So one APK works for every deployment, and no broker login is ever built into it.
+
+The broker login is the deployment's too: with `"mqttAuth": "companion-jwt"` in that
+`config.json` (step 2b) the app has the companion sign its broker token over the native
+Bluetooth plugin, exactly as the web app does over Web Bluetooth. The Android shell needs no
+change for it; rebuild the APK (`npm run android:sync`) so it carries the new web bundle.
 
 For operators: the web deployment you already host is all the app needs. The app's origin is
 `https://localhost`, so add that to `corsAllowedOrigins` of your CoreScope (login and companion
