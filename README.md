@@ -272,15 +272,16 @@ HTTP port **8080**, with the SPA fallback and cache headers of step 4 already se
 variables**, so one image serves every deployment. TLS belongs to your ingress or reverse proxy,
 and the app must be reached over HTTPS.
 
-The GitHub workflow `.github/workflows/docker.yml` tests, builds and smoke-tests the image on
-every push and pull request, and publishes it to GitHub Packages for `linux/amd64` and
-`linux/arm64`:
+The GitHub workflow `.github/workflows/docker.yml` publishes one multi-arch image for
+`linux/amd64` and `linux/arm64` to GitHub Packages. It runs the unit tests, builds each
+architecture and runs `docker/smoke-test.sh` against it (arm64 under QEMU, checking the container
+really is `aarch64`), and after pushing fails unless the published manifest lists both platforms:
 
 | Event | Tags on `ghcr.io/<owner>/<repo>` |
 |---|---|
 | push to `master` | `latest`, `master`, `sha-<short>` |
 | tag `vX.Y.Z` | `X.Y.Z`, `X.Y`, `sha-<short>` |
-| pull request | built and tested, not pushed |
+| pull request | both architectures built and smoke-tested, not pushed |
 
 A new package is private on GitHub Packages until you make it public (package settings), or
 your cluster needs a pull secret.
@@ -314,6 +315,9 @@ Check an image locally the way CI does (needs `curl` and `jq`):
 ```bash
 docker build -t coredrive-rx:smoke . && bash docker/smoke-test.sh coredrive-rx:smoke
 ```
+To check the arm64 image on an amd64 machine, install QEMU binfmt handlers first, then build
+with `docker buildx build --platform linux/arm64 --load -t coredrive-rx:smoke-arm64 .` and run
+`SMOKE_PLATFORM=linux/arm64 bash docker/smoke-test.sh coredrive-rx:smoke-arm64`.
 
 ### 6. CORS (optional, for node names)
 The app calls CoreScope's `GET /api/nodes/resolve?prefix=…` cross-origin. Set `resolveUrl` to either:
