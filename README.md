@@ -61,8 +61,11 @@ is **no central server** — you point the app at your own MQTT broker and CoreS
 
 ### 1. Prerequisites
 - A running **CoreScope** deployment with its ingestor.
-- An **MQTT broker (EMQX)** reachable over **WSS with a valid TLS certificate** — Web Bluetooth and
+- An **MQTT broker** reachable over **WSS with a valid TLS certificate** — Web Bluetooth and
   PWA install both require a secure (HTTPS) context. Connect via the hostname (not an IP).
+  Either **EMQX** with a shared publish-only account (step 2), or
+  **[meshcore-mqtt-broker](https://github.com/Dhovin/meshcore-mqtt-broker)**, where each companion
+  logs in with a token it signs itself and no shared password exists (step 2b).
 
 ### 2. EMQX: a publish-only account
 Create a dedicated account and an ACL so a client can only publish to its own topics:
@@ -90,6 +93,38 @@ The app publishes to five subtopics under that prefix:
 > drains. Adding the rules up front avoids both.
 
 The app sets `clientId` = the companion's pubkey, so the ACL binds each user to their own topic.
+
+> The shared account cannot prove which companion is publishing: anyone who reads the password
+> from `config.json` can connect with any `clientId` and publish under that companion's topic.
+> Step 2b closes that.
+
+### 2b. meshcore-mqtt-broker: companion-signed tokens (optional, instead of step 2)
+With `"mqttAuth": "companion-jwt"` in `config.json`, the app logs in the way
+[meshcore-mqtt-broker](https://github.com/Dhovin/meshcore-mqtt-broker) authenticates MeshCore
+publishers: username `v1_<PUBKEY>`, password a short-lived token signed by the **companion's own
+Ed25519 key** over BLE (`CMD_SIGN_*`). The private key never leaves the companion, and the broker
+checks that the key that signed the token is the one in the topic `meshcore/client/<pubkey>/…`.
+`mqttUsername` and `mqttPassword` are not used and can be left out.
+
+Broker side:
+- `ENABLE_CLIENT_TOPICS=true`, so it accepts `meshcore/client/*`.
+- `AUTH_EXPECTED_AUDIENCE=<your broker host>` and the same value in `mqttTokenAudience`, so a
+  token signed for your broker is refused by any other.
+- Optionally `AUTH_MAX_TOKEN_AGE_SECONDS=3600` to refuse tokens that live longer than an hour.
+  It applies to every publisher on the broker, observers included, so turn it on only once they
+  all sign tokens with an `exp`.
+
+App side:
+- The companion signs a fresh token on connect, valid for `mqttTokenTtlSec` (default 3600). While
+  the broker link is down it signs a new one once half the lifetime is gone, so the next
+  reconnect is accepted; a session that stays up is never interrupted (the broker checks a token
+  only at connect).
+- **Companion firmware must support signing.** On firmware that cannot, the app says so on the
+  connect screen and in the debug log, keeps capturing, and holds every reception in the queue.
+- The phone's clock sets the token's `iat`/`exp`. A clock behind by more than the lifetime makes
+  every token look expired; with `AUTH_MAX_TOKEN_AGE_SECONDS` set, one more than 5 minutes ahead
+  is refused too.
+- The token is a bearer credential until it expires, so serve the broker only over `wss://`.
 
 ### 3. CoreScope server
 - Enable the coverage screen via its config flag (see CoreScope docs).
@@ -131,7 +166,8 @@ Put a `config.json` in the served directory (next to `index.html`). Start from t
 }
 ```
 > `mqttPassword` is a **publish-only, ACL-constrained** account — it is shipped to browsers, so treat
-> it as shared, not a secret. `resolveUrl` is optional (see CORS below); omit it and the app shows
+> it as shared, not a secret. With `"mqttAuth": "companion-jwt"` (step 2b) there is no password in
+> `config.json` at all; set `mqttTokenAudience` and, optionally, `mqttTokenTtlSec` instead. `resolveUrl` is optional (see CORS below); omit it and the app shows
 > heard-key prefixes instead of node names. `fullRfLog` is optional and **defaults to `true` when the key is absent**; when on,
 > packets the direct-only rule can't attribute (a DIRECT-route path, or noise) are queued and
 > published too, as diagnostic-only rows — never coverage. **This is pure waste unless the CoreScope
