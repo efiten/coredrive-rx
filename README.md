@@ -294,6 +294,11 @@ deployment (for example `https://rx.on8ar.eu`) under Settings, reads that deploy
 `config.json` and keeps the last good copy for starts without network (`src/deployment.js`).
 So one APK works for every deployment, and no broker login is ever built into it.
 
+The broker login is the deployment's too: with `"mqttAuth": "companion-jwt"` in that
+`config.json` (step 2b) the app has the companion sign its broker token over the native
+Bluetooth plugin, exactly as the web app does over Web Bluetooth. The Android shell needs no
+change for it; rebuild the APK (`npm run android:sync`) so it carries the new web bundle.
+
 For operators: the web deployment you already host is all the app needs. The app's origin is
 `https://localhost`, so add that to `corsAllowedOrigins` of your CoreScope (login and companion
 linking), and to any proxy in front of `resolveUrl` / `searchUrl`.
