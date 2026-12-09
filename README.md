@@ -171,6 +171,9 @@ npm run build          # outputs static files to dist/
 ```
 Copy the contents of `dist/` to your web root.
 
+Or **(C) run the container image** and skip to step 5b: it serves the site with the settings
+below already in place and writes `config.json` from environment variables.
+
 Either way, serve the files over **HTTPS on a subdomain** (e.g. `rx.yourdomain`). Requirements:
 - **SPA fallback:** unknown paths serve `/index.html` (e.g. nginx `try_files $uri /index.html;`).
 - **Cache headers:** `index.html`, `sw.js`, the web-app manifest, and **`config.json`** = `no-cache`;
@@ -261,6 +264,56 @@ Changing any value later is just a `config.json` edit + page refresh — no rebu
 > exported debug log (**Share log** in Settings), together with the app version, the companion
 > firmware version, whether region discovery can transmit at all, and the queue depth. Compare
 > that header against the served `config.json` to spot a client running on something else.
+
+### 5b. Docker / Kubernetes (instead of steps 4 and 5)
+The `Dockerfile` builds the site and serves it with [Caddy](https://caddyserver.com/) on plain
+HTTP port **8080**, with the SPA fallback and cache headers of step 4 already set
+(`docker/Caddyfile`). At startup the container writes `config.json` from **`RX_*` environment
+variables**, so one image serves every deployment. TLS belongs to your ingress or reverse proxy,
+and the app must be reached over HTTPS.
+
+The GitHub workflow `.github/workflows/docker.yml` tests, builds and smoke-tests the image on
+every push and pull request, and publishes it to GitHub Packages for `linux/amd64` and
+`linux/arm64`:
+
+| Event | Tags on `ghcr.io/<owner>/<repo>` |
+|---|---|
+| push to `master` | `latest`, `master`, `sha-<short>` |
+| tag `vX.Y.Z` | `X.Y.Z`, `X.Y`, `sha-<short>` |
+| pull request | built and tested, not pushed |
+
+A new package is private on GitHub Packages until you make it public (package settings), or
+your cluster needs a pull secret.
+
+**Environment variables.** Each config key of step 5 has a variable named `RX_` plus the key in
+upper snake case: `mqttUrl` → `RX_MQTT_URL`, `mqttTokenAudience` → `RX_MQTT_TOKEN_AUDIENCE`,
+`fullRfLog` → `RX_FULL_RF_LOG`, and so on; `.env.example` lists them all. Only `RX_MQTT_URL` is
+required. A variable left unset or empty is left out of `config.json`, so the app's default
+applies. Booleans take `true`/`false` and numbers must be numbers: a bad value, a missing
+`RX_MQTT_URL` or an unknown `RX_MQTT_AUTH` stops the container with the variable's name in the
+log, rather than serving a config that silently turns something off.
+`RX_MQTT_PASSWORD_FILE` reads the password from a mounted secret instead of
+`RX_MQTT_PASSWORD`. With no `RX_MQTT_URL` at all, a `config.json` mounted at
+`/etc/coredrive-rx/config.json` (a ConfigMap, say) is served as it is.
+
+**Docker Compose.** `docker-compose.yml` builds the image and passes every `RX_*` variable
+through:
+```bash
+cp .env.example .env     # fill in RX_MQTT_URL and the rest
+docker compose up -d --build
+```
+Set `RX_IMAGE=ghcr.io/<owner>/<repo>:latest` in `.env` to run the published image instead
+(`docker compose pull && docker compose up -d`).
+
+**Kubernetes.** The image runs as uid/gid **10001** and writes only `/etc/coredrive-rx`
+(`config.json`) and Caddy's `/config` and `/data`. With `readOnlyRootFilesystem: true`, mount
+an `emptyDir` on each of those three and set `fsGroup: 10001`. Probe `GET /` on port 8080; the
+image's own `HEALTHCHECK` does the same.
+
+Check an image locally the way CI does (needs `curl` and `jq`):
+```bash
+docker build -t coredrive-rx:smoke . && bash docker/smoke-test.sh coredrive-rx:smoke
+```
 
 ### 6. CORS (optional, for node names)
 The app calls CoreScope's `GET /api/nodes/resolve?prefix=…` cross-origin. Set `resolveUrl` to either:

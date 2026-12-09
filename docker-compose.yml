@@ -1,0 +1,57 @@
+# CoreDrive RX static site in a container. Settings come from the environment: copy
+# .env.example to .env and fill it in, then
+#
+#   docker compose up -d --build
+#
+# The container serves plain HTTP on RX_HOST_PORT; put it behind a TLS reverse proxy or
+# ingress, because the app needs HTTPS (Web Bluetooth and PWA install require it).
+# Every RX_* variable left empty is left out of config.json, so the app's default applies.
+services:
+  coredrive-rx:
+    build: .
+    # Set RX_IMAGE to run a published image instead, e.g. ghcr.io/<owner>/coredrive-rx:latest
+    # (then `docker compose pull` and `docker compose up -d` without --build).
+    image: ${RX_IMAGE:-coredrive-rx:local}
+    restart: unless-stopped
+    ports:
+      - "${RX_HOST_PORT:-8080}:8080"
+    # The image writes only config.json and Caddy's state, all on tmpfs below, owned by
+    # the image's non-root user (uid 10001).
+    read_only: true
+    tmpfs:
+      - /etc/coredrive-rx:uid=10001,gid=10001
+      - /config:uid=10001,gid=10001
+      - /data:uid=10001,gid=10001
+    environment:
+      # Broker (required: RX_MQTT_URL)
+      RX_MQTT_URL: ${RX_MQTT_URL:-}
+      RX_MQTT_AUTH: ${RX_MQTT_AUTH:-}
+      RX_MQTT_USERNAME: ${RX_MQTT_USERNAME:-}
+      RX_MQTT_PASSWORD: ${RX_MQTT_PASSWORD:-}
+      RX_MQTT_TOKEN_AUDIENCE: ${RX_MQTT_TOKEN_AUDIENCE:-}
+      RX_MQTT_TOKEN_TTL_SEC: ${RX_MQTT_TOKEN_TTL_SEC:-}
+      # CoreScope
+      RX_RESOLVE_URL: ${RX_RESOLVE_URL:-}
+      RX_SEARCH_URL: ${RX_SEARCH_URL:-}
+      RX_CORESCOPE_URL: ${RX_CORESCOPE_URL:-}
+      # Feature flags (true/false)
+      RX_FULL_RF_LOG: ${RX_FULL_RF_LOG:-}
+      RX_RF_SAMPLER: ${RX_RF_SAMPLER:-}
+      RX_REGION_DISCOVERY: ${RX_REGION_DISCOVERY:-}
+      RX_NODE_NAMES: ${RX_NODE_NAMES:-}
+      RX_VERIFY_ADVERTS: ${RX_VERIFY_ADVERTS:-}
+      RX_UPLINK_PING: ${RX_UPLINK_PING:-}
+      # Region discovery pacing
+      RX_REGION_ASK_GAP_SEC: ${RX_REGION_ASK_GAP_SEC:-}
+      RX_REGION_TARGET_GAP_SEC: ${RX_REGION_TARGET_GAP_SEC:-}
+      RX_REGION_MAX_ASKS: ${RX_REGION_MAX_ASKS:-}
+      RX_REGION_FORGET_MIN: ${RX_REGION_FORGET_MIN:-}
+      RX_REGION_BONUS_SNR_DB: ${RX_REGION_BONUS_SNR_DB:-}
+      # Uplink ping
+      RX_UPLINK_CHANNEL: ${RX_UPLINK_CHANNEL:-}
+      RX_UPLINK_SCOPE: ${RX_UPLINK_SCOPE:-}
+      RX_UPLINK_INTERVAL_SEC: ${RX_UPLINK_INTERVAL_SEC:-}
+      RX_UPLINK_MIN_MOVE_M: ${RX_UPLINK_MIN_MOVE_M:-}
+      RX_UPLINK_MAX_PER_HOUR: ${RX_UPLINK_MAX_PER_HOUR:-}
+      RX_UPLINK_SKIP_DAYS: ${RX_UPLINK_SKIP_DAYS:-}
+      RX_UPLINK_REGIONS_URL: ${RX_UPLINK_REGIONS_URL:-}
