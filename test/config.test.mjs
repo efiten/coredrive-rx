@@ -281,3 +281,33 @@ test('uplinkPing floods the region, so it is off unless config turns it on, with
   assert.equal(normalizeConfig({ ...base, corescopeUrl: 'https://cs.example/x' }).uplinkRegionsUrl, 'https://cs.example/api/nodes/declared-regions');
   assert.equal(normalizeConfig({ ...base, corescopeUrl: 'https://cs.example', uplinkRegionsUrl: 'https://o/r' }).uplinkRegionsUrl, 'https://o/r');
 });
+
+// mqttAuth picks the broker login. "password" (the default) keeps the shared account
+// from config.json; "companion-jwt" has the companion sign a token for
+// meshcore-mqtt-broker, and the shared account is not used at all.
+test('mqttAuth defaults to password, with token settings at their defaults', () => {
+  const c = normalizeConfig({ mqttUrl: 'wss://b/ws' });
+  assert.strictEqual(c.mqttAuth, 'password');
+  assert.strictEqual(c.mqttTokenAudience, '');
+  assert.strictEqual(c.mqttTokenTtlSec, 3600);
+});
+
+test('mqttAuth companion-jwt keeps a trimmed audience and a lifetime', () => {
+  const c = normalizeConfig({ mqttUrl: 'wss://b/ws', mqttAuth: ' companion-jwt ', mqttTokenAudience: ' mqtt.example ', mqttTokenTtlSec: 1800 });
+  assert.strictEqual(c.mqttAuth, 'companion-jwt');
+  assert.strictEqual(c.mqttTokenAudience, 'mqtt.example');
+  assert.strictEqual(c.mqttTokenTtlSec, 1800);
+});
+
+test('an unusable mqttTokenTtlSec takes the default, a tiny one the minimum', () => {
+  const base = { mqttUrl: 'wss://b/ws', mqttAuth: 'companion-jwt' };
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: 'soon' }).mqttTokenTtlSec, 3600);
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: -5 }).mqttTokenTtlSec, 3600);
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: 5 }).mqttTokenTtlSec, 60);
+});
+
+// A typo must not fall back to the shared password without a word: the broker that
+// wants tokens would refuse it, and the queue would only grow.
+test('an unknown mqttAuth is refused by name', () => {
+  assert.throws(() => normalizeConfig({ mqttUrl: 'wss://b/ws', mqttAuth: 'jwt' }), /mqttAuth/);
+});

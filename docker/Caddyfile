@@ -1,0 +1,37 @@
+# Serves the built CoreDrive RX static site (/srv) and the config.json the entrypoint
+# writes at startup. Plain HTTP on $RX_PORT: TLS belongs to the ingress or reverse proxy
+# in front, and the app needs HTTPS there (Web Bluetooth and PWA install require it).
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:{$RX_PORT:8080} {
+	encode zstd gzip
+
+	# config.json lives outside /srv so the site files can stay read-only; it is never
+	# cached (public/sw.js says why) and has no SPA fallback, so a missing one is a 404.
+	handle /config.json {
+		root * {$RX_CONFIG_DIR:/etc/coredrive-rx}
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Hashed build output never changes under its name. No SPA fallback here: a missing
+	# asset is a 404, never an index.html cached as immutable under the asset's name.
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Everything else, index.html above all (also as the SPA fallback), sw.js, the
+	# manifest and version.json, is revalidated on every load so an update is never pinned.
+	handle {
+		root * /srv
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

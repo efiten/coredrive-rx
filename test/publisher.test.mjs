@@ -234,3 +234,19 @@ test('kind uplink goes to /uplink with the UPLINK_PING shape; hash and scope onl
   assert.equal(quiet.scope, undefined);
   assert.deepEqual(quiet.echoes, []);
 });
+
+// setPassword: mqtt.js builds every CONNECT, reconnects included, from client.options,
+// so a token re-signed while the link is down is what the next attempt sends.
+test('setPassword updates the options the next CONNECT is built from', () => {
+  const p = new Publisher({ url: 'x', username: 'v1_AA', password: 'old', clientId: 'aa' });
+  p.client = { options: { password: 'old' } };
+  p.setPassword('new');
+  assert.strictEqual(p.client.options.password, 'new');
+  assert.strictEqual(Publisher.connectOptions(p.opts).password, 'new');
+});
+
+test('setPassword before connect() only changes the options', () => {
+  const p = new Publisher({ url: 'x', password: 'old' });
+  p.setPassword('new');
+  assert.strictEqual(p.opts.password, 'new');
+});

@@ -93,6 +93,15 @@ export class Publisher {
 
   connected() { return !!(this.client && this.client.connected); }
 
+  // setPassword replaces the password the NEXT CONNECT sends. mqtt.js builds every
+  // CONNECT, its own auto-reconnects included, from client.options (client.js connect),
+  // so a broker token re-signed while the link is down goes out on the next attempt
+  // without building a new client. A live session is not touched.
+  setPassword(password) {
+    this.opts.password = password;
+    if (this.client && this.client.options) this.client.options.password = password;
+  }
+
   // reconnect forces a fresh connection attempt — used by "Push pending now" when the
   // client is disconnected, so the user isn't stuck with a dead link and a full queue.
   //
