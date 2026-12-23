@@ -391,10 +391,14 @@ export function createAccount({
           return fail(pubkey, name, 'no challenge: ' + (serverError(ch) || 'HTTP ' + ch.status));
         }
         const challenge = ch.json.challenge;
-        // Sign the host the server says it verifies against (the host of its
-        // userManagement.publicBaseUrl); fall back to corescopeUrl's host only
-        // if the answer has none.
+        // Only ever sign for the host this app talks to. A server that names another
+        // host may be passing on a challenge it requested there, and the signature
+        // would link this companion to its account on that other CoreScope.
         const signHost = typeof ch.json.host === 'string' && ch.json.host ? ch.json.host : host;
+        if (signHost.toLowerCase() !== host) {
+          return fail(pubkey, name, 'CoreScope at ' + host + ' asked for a signature for ' + signHost
+            + '; corescopeUrl must have the same host as its userManagement.publicBaseUrl');
+        }
         let signature;
         try {
           signature = await sign(linkMessage(signHost, challenge), pubkey);
