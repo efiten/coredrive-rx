@@ -218,8 +218,9 @@ holding the companion can link it. Linked companions show under **Companions** o
 CoreScope account page, and the coverage they collect is attributed to that user. The MQTT topics and payload do not change.
 
 - `corescopeUrl` (optional) is CoreScope's origin. Without it the app uses the origin of
-  `resolveUrl`; set it when `resolveUrl` goes through a proxy. It does not have to match
-  CoreScope's `publicBaseUrl`: CoreScope tells the app which host to sign.
+  `resolveUrl`; set it when `resolveUrl` goes through a proxy. Its host must be the host of
+  CoreScope's `publicBaseUrl`: the app refuses to sign a link for any other host, so another
+  server cannot pass on a challenge and take over the companion.
 - When this app runs on another origin than CoreScope, add this app's origin to CoreScope's
   `corsAllowedOrigins`. Without it the card stays hidden and the debug log says why.
 - If CoreScope has `clientRxCoverage.requireLinkedCompanion` on, it drops data from unlinked
