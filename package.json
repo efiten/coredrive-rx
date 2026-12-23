@@ -31,6 +31,7 @@
     "@capawesome/capacitor-app-update": "8.1.1",
     "@noble/ciphers": "2.0.1",
     "@noble/ed25519": "^3.2.0",
+    "leaflet": "1.9.4",
     "mqtt": "^5.10.1"
   },
   "devDependencies": {
