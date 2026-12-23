@@ -2,6 +2,8 @@
 // hex cells and draws them on Leaflet, live. Pure client-side, no server round-trip
 // — instant + works offline. The live grid is deliberately clamped one step coarser
 // than the analytical server grid (liveRes below) so cells stay visible while driving.
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { hexCellAt, hexBoundary, hexResForZoom } from './hexgrid.js';
 
 function snrColor(snr) {
@@ -21,7 +23,6 @@ function liveRes(zoom) {
 const POINT_CAP = 5000;
 
 export function createLocalMap(containerId) {
-  if (typeof L === 'undefined') return { addPoint() {}, invalidate() {}, destroy() {} };
   const map = L.map(containerId, { zoomControl: true, attributionControl: false }).setView([50.85, 4.5], 8);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
   const layer = L.layerGroup().addTo(map);
