@@ -26,7 +26,7 @@ let seq = 0;
 
 export class Publisher {
   // opts: { url, username, password, clientId } — EMQX WSS endpoint + per-client creds.
-  constructor(opts) { this.opts = opts; this.client = null; this._onStatus = null; this.id = ++seq; }
+  constructor(opts) { this.opts = opts; this.client = null; this._onStatus = null; this._abortConnect = null; this.id = ++seq; }
 
   // onStatus(cb): cb(state, arg, id) is called on connection lifecycle changes, where
   // state is 'connect' | 'reconnect' | 'offline' | 'close' | 'error' (arg = the CONNACK
@@ -82,16 +82,35 @@ export class Publisher {
     this.client.on('error', (e) => this._emit('error', e));
     // Resolve/reject the INITIAL connect only. Listeners are removed once settled so the
     // persistent 'error' handler above is the sole long-lived one afterwards.
+    //
+    // end() settles it too (_abortConnect). mqtt.js raises neither 'connect' nor 'error'
+    // for a server that accepts the socket and never answers, nor for a client that is
+    // ended, so without that a disconnect left the caller waiting forever.
+    const client = this.client;
     return new Promise((resolve, reject) => {
       const onConn = () => { cleanup(); resolve(); };
       const onErr = (e) => { cleanup(); reject(e); };
-      const cleanup = () => { this.client.removeListener('connect', onConn); this.client.removeListener('error', onErr); };
-      this.client.on('connect', onConn);
-      this.client.on('error', onErr);
+      const cleanup = () => {
+        client.removeListener('connect', onConn);
+        client.removeListener('error', onErr);
+        this._abortConnect = null;
+      };
+      this._abortConnect = onErr;
+      client.on('connect', onConn);
+      client.on('error', onErr);
     });
   }
 
   connected() { return !!(this.client && this.client.connected); }
+
+  // setPassword replaces the password the NEXT CONNECT sends. mqtt.js builds every
+  // CONNECT, its own auto-reconnects included, from client.options (client.js connect),
+  // so a broker token re-signed while the link is down goes out on the next attempt
+  // without building a new client. A live session is not touched.
+  setPassword(password) {
+    this.opts.password = password;
+    if (this.client && this.client.options) this.client.options.password = password;
+  }
 
   // reconnect forces a fresh connection attempt — used by "Push pending now" when the
   // client is disconnected, so the user isn't stuck with a dead link and a full queue.
@@ -112,7 +131,12 @@ export class Publisher {
     return true;
   }
 
-  end() { try { if (this.client) this.client.end(true); } catch (e) {} this.client = null; }
+  // end closes the client for good. A connect() still waiting for the broker rejects.
+  end() {
+    try { if (this.client) this.client.end(true); } catch (e) {}
+    this.client = null;
+    if (this._abortConnect) this._abortConnect(new Error('the broker connection was closed before the broker answered'));
+  }
 
   // buildPayload assembles one reception in the ingestor's expected shape.
   // `name` is the companion's self-reported name (SELF_INFO) → sent as "origin"

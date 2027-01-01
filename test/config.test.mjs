@@ -281,3 +281,54 @@ test('uplinkPing floods the region, so it is off unless config turns it on, with
   assert.equal(normalizeConfig({ ...base, corescopeUrl: 'https://cs.example/x' }).uplinkRegionsUrl, 'https://cs.example/api/nodes/declared-regions');
   assert.equal(normalizeConfig({ ...base, corescopeUrl: 'https://cs.example', uplinkRegionsUrl: 'https://o/r' }).uplinkRegionsUrl, 'https://o/r');
 });
+
+// mqttAuth picks the broker login. "password" (the default) keeps the shared account
+// from config.json; "companion-jwt" has the companion sign a token for
+// meshcore-mqtt-broker, and the shared account is not used at all.
+test('mqttAuth defaults to password, with token settings at their defaults', () => {
+  const c = normalizeConfig({ mqttUrl: 'wss://b/ws' });
+  assert.strictEqual(c.mqttAuth, 'password');
+  assert.strictEqual(c.mqttTokenAudience, '');
+  assert.strictEqual(c.mqttTokenTtlSec, 3600);
+});
+
+test('mqttAuth companion-jwt keeps a trimmed audience and a lifetime', () => {
+  const c = normalizeConfig({ mqttUrl: 'wss://mqtt.example/ws', mqttAuth: ' companion-jwt ', mqttTokenAudience: ' mqtt.example ', mqttTokenTtlSec: 1800 });
+  assert.strictEqual(c.mqttAuth, 'companion-jwt');
+  assert.strictEqual(c.mqttTokenAudience, 'mqtt.example');
+  assert.strictEqual(c.mqttTokenTtlSec, 1800);
+});
+
+test('an unusable mqttTokenTtlSec takes the default, a tiny one the minimum, a huge one 24 h', () => {
+  const base = { mqttUrl: 'wss://b/ws', mqttAuth: 'companion-jwt' };
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: 'soon' }).mqttTokenTtlSec, 3600);
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: -5 }).mqttTokenTtlSec, 3600);
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: 5 }).mqttTokenTtlSec, 60);
+  assert.strictEqual(normalizeConfig({ ...base, mqttTokenTtlSec: 31536000 }).mqttTokenTtlSec, 86400);
+});
+
+// A typo must not fall back to the shared password without a word: the broker that
+// wants tokens would refuse it, and the queue would only grow.
+test('an unknown mqttAuth is refused by name', () => {
+  assert.throws(() => normalizeConfig({ mqttUrl: 'wss://b/ws', mqttAuth: 'jwt' }), /mqttAuth/);
+});
+
+// A token is valid at the broker its audience names, so a deployment must not be able to
+// have one signed for another broker than the one it is sent to.
+test('companion-jwt signs for the host of mqttUrl, and refuses another audience', () => {
+  const jwt = (mqttUrl, mqttTokenAudience) => normalizeConfig({ mqttUrl, mqttAuth: 'companion-jwt', mqttTokenAudience });
+  assert.strictEqual(jwt('wss://MQTT.Example:8883/ws').mqttTokenAudience, 'mqtt.example');
+  assert.strictEqual(jwt('wss://mqtt.example', 'MQTT.example').mqttTokenAudience, 'MQTT.example', "the broker's own spelling is kept");
+  for (const aud of ['other.example', 'example', 'mqtt.example:8883', 'wss://mqtt.example']) {
+    assert.throws(() => jwt('wss://mqtt.example:8883', aud), /mqttTokenAudience.*host name of "mqttUrl"/, aud);
+  }
+});
+
+test('companion-jwt needs a plain wss:// mqttUrl; password mode is not affected', () => {
+  for (const mqttUrl of ['ws://mqtt.example', 'mqtt://mqtt.example', 'mqtt.example', 'wss://', 'wss://mqtt.example@evil.example/',
+    'wss://evil.example\\@mqtt.example/', 'wss://evil.example*.mqtt.example/', 'wss://mqtt.example?x']) {
+    assert.throws(() => normalizeConfig({ mqttUrl, mqttAuth: 'companion-jwt' }), /wss:\/\/host/, mqttUrl);
+  }
+  const c = normalizeConfig({ mqttUrl: 'ws://localhost:8083/mqtt', mqttTokenAudience: 'other.example' });
+  assert.strictEqual(c.mqttUrl, 'ws://localhost:8083/mqtt');
+});

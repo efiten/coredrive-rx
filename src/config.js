@@ -2,6 +2,10 @@ import {
   DEFAULT_ASK_GAP_MS, DEFAULT_TARGET_GAP_MS, DEFAULT_MAX_ASKS, DEFAULT_FORGET_MS,
   DEFAULT_BONUS_SNR_DB,
 } from './regionsched.js';
+import {
+  AUTH_PASSWORD, AUTH_COMPANION_JWT, AUTH_MODES, DEFAULT_TOKEN_TTL_SEC, MIN_TOKEN_TTL_SEC,
+  MAX_TOKEN_TTL_SEC, brokerHost,
+} from './brokerauth.js';
 
 // Runtime deployment config, fetched from config.json (served next to
 // index.html) at startup. Nothing is baked into the bundle — sysops edit
@@ -82,6 +86,15 @@ export function normalizeConfig(raw) {
     mqttUrl: String(raw.mqttUrl || '').trim(),
     mqttUsername: String(raw.mqttUsername || '').trim(),
     mqttPassword: raw.mqttPassword == null ? '' : String(raw.mqttPassword),
+    // Broker login (src/brokerauth.js). "password" (default) sends mqttUsername /
+    // mqttPassword. "companion-jwt" has the companion sign a token for
+    // meshcore-mqtt-broker on every connect; the two fields above are then unused.
+    // mqttTokenAudience is the token's `aud`, matching the broker's
+    // AUTH_EXPECTED_AUDIENCE: the host name of mqttUrl, filled in below when empty and
+    // refused when it is another host. mqttTokenTtlSec is the lifetime, 1 min to 24 h.
+    mqttAuth: String(raw.mqttAuth || AUTH_PASSWORD).trim(),
+    mqttTokenAudience: String(raw.mqttTokenAudience || '').trim(),
+    mqttTokenTtlSec: Math.min(MAX_TOKEN_TTL_SEC, Math.max(MIN_TOKEN_TTL_SEC, positiveSeconds(raw.mqttTokenTtlSec, DEFAULT_TOKEN_TTL_SEC) || DEFAULT_TOKEN_TTL_SEC)),
     resolveUrl: String(raw.resolveUrl || '').trim(),
     // CoreScope's node search (/api/nodes/search), used by src/names.js to pick the one
     // forwarder among the nodes an ambiguous path hash matches. Optional: empty leaves
@@ -139,6 +152,21 @@ export function normalizeConfig(raw) {
   c.uplinkRegionsUrl = String(raw.uplinkRegionsUrl || '').trim()
     || (c.corescopeUrl ? c.corescopeUrl + '/api/nodes/declared-regions' : '');
   if (!c.mqttUrl) throw new Error('config.json: "mqttUrl" is required');
+  if (!AUTH_MODES.includes(c.mqttAuth)) {
+    throw new Error('config.json: "mqttAuth" must be ' + AUTH_MODES.map((m) => '"' + m + '"').join(' or ') + ', not "' + c.mqttAuth + '"');
+  }
+  if (c.mqttAuth === AUTH_COMPANION_JWT) {
+    // The token is valid at whatever broker its audience names, so it may only name the
+    // broker it is sent to. Otherwise a deployment could point mqttUrl at its own server,
+    // name another broker, and publish there as every companion that connects.
+    const host = brokerHost(c.mqttUrl);
+    if (!host) throw new Error('config.json: "mqttAuth": "companion-jwt" needs an "mqttUrl" of the form wss://host[:port][/path]');
+    if (!c.mqttTokenAudience) c.mqttTokenAudience = host;
+    // Any letter case: the broker compares with its own spelling.
+    if (c.mqttTokenAudience.toLowerCase() !== host) {
+      throw new Error('config.json: "mqttTokenAudience" (' + c.mqttTokenAudience + ') must be the host name of "mqttUrl" (' + host + ')');
+    }
+  }
   return c;
 }
 

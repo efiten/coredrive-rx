@@ -1,0 +1,16 @@
+# The image build copies only package*.json, index.html, vite.config.js, public/ and src/.
+# This list keeps the build context small and, above all, keeps any local config.json
+# (it holds a deployment's broker login) out of the context entirely.
+.git
+node_modules
+dist
+android
+docs
+test
+scripts
+config.json
+public/config.json
+.env
+.env.*
+!.env.example
+*.log

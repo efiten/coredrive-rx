@@ -124,6 +124,42 @@ test('loadConfig reads from a config source when one is set', async () => {
   }
 });
 
+// The Android app reads its deployment's config.json through this path, so a deployment
+// that switched to companion-signed broker tokens (src/brokerauth.js) must load here too:
+// with no password at all, and with the token settings intact for app.js.
+const TOKEN = JSON.stringify({ mqttUrl: 'wss://b.example/ws', mqttAuth: 'companion-jwt', mqttTokenAudience: 'b.example', mqttTokenTtlSec: 1800 });
+
+test('a deployment using companion-signed tokens loads in the native app, with no password', async () => {
+  setConfig(null);
+  const s = memStorage();
+  const r = await fetchDeploymentConfigText({ base: 'https://rx.example/', storage: s, httpGet: async () => ({ status: 200, data: JSON.parse(TOKEN) }) });
+  assert.equal(r.cached, false);
+  assert.ok(!/mqttPassword/.test(s.getItem(DEPLOY_CACHE_KEY)), 'the cached copy carries no broker password');
+  setConfigSource(async () => r.text);
+  try {
+    const c = await loadConfig();
+    assert.equal(c.mqttAuth, 'companion-jwt');
+    assert.equal(c.mqttTokenAudience, 'b.example');
+    assert.equal(c.mqttTokenTtlSec, 1800);
+    assert.equal(c.mqttPassword, '');
+  } finally {
+    setConfigSource(null);
+    setConfig(null);
+  }
+});
+
+test('a deployment with an unknown mqttAuth keeps the last good config on the phone', async () => {
+  const s = memStorage();
+  await fetchDeploymentConfigText({ base: 'https://rx.example/', storage: s, httpGet: async () => ({ status: 200, data: TOKEN }) });
+  const r = await fetchDeploymentConfigText({
+    base: 'https://rx.example/', storage: s,
+    httpGet: async () => ({ status: 200, data: JSON.stringify({ mqttUrl: 'wss://b.example/ws', mqttAuth: 'jwt' }) }),
+  });
+  assert.equal(r.cached, true);
+  assert.match(r.error.message, /mqttAuth/);
+  assert.equal(r.text, TOKEN);
+});
+
 // Scanning the QR code of the deployment already in use restarted the app, which dropped
 // the companion link and cleared the debug log (seen on a phone, 2026-11-11).
 test('choosing the deployment already in use changes nothing', () => {
