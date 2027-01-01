@@ -49,7 +49,8 @@ notification shows while it runs. Without location nothing is recorded.
 
 - **OpenStreetMap** (`tile.openstreetmap.org`) for the map tiles on the Map screen. Like any
   website, it sees your IP address and which map area is loaded.
-- **unpkg** (`unpkg.com`) for the map library.
+- **unpkg** (`unpkg.com`) for the map library, in versions up to 1.29.0. Later versions ship the
+  library in the app.
 - **Google Play services** on Android, only when you scan a QR code. The scanning happens on the
   phone; the app receives only the decoded text and has no camera permission of its own.
 

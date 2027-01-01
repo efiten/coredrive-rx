@@ -390,11 +390,22 @@ test('the full flow: challenge, sign the host-bound message, post, cache — and
   assert.ok(JSON.parse(t.storage.getItem(TOKEN_KEY)).companions.some((c) => c.pubkey === PK), 'the cache survives a restart');
 });
 
-test('signs the host the challenge names, not the host the app reached CoreScope under', async () => {
-  const t = await linkable({ challenge: () => res(200, { challenge: 'c1', expiresAt: 0, host: 'scope.public.example' }) });
+test('a challenge that names another host is never signed', async () => {
+  for (const host of ['real-scope.example', 'corescope.example.evil.example', 'real-scope.example:x@corescope.example']) {
+    const t = await linkable({ challenge: () => res(200, { challenge: 'c1', expiresAt: 0, host }) });
+    const s = signer();
+    assert.strictEqual(await t.account.link({ pubkey: PK, name: 'obs', sign: s }), 'failed', host);
+    assert.strictEqual(s.calls.length, 0, host);
+    assert.strictEqual(count(t.server, 'POST /api/account/companions'), 0, host);
+    assert.ok(t.account.linkState.reason.includes(host));
+  }
+});
+
+test('a challenge that names the host the app talks to is signed, whatever its letter case', async () => {
+  const t = await linkable({ challenge: () => res(200, { challenge: 'c1', expiresAt: 0, host: 'CoreScope.example' }) });
   const s = signer();
   assert.strictEqual(await t.account.link({ pubkey: PK, name: 'obs', sign: s }), 'linked');
-  assert.deepStrictEqual(s.calls, ['corescope-link:scope.public.example:c1']);
+  assert.deepStrictEqual(s.calls, ['corescope-link:CoreScope.example:c1'], 'the server verifies over its own spelling');
 });
 
 test('410 (challenge expired or used) is retried once with a new challenge', async () => {

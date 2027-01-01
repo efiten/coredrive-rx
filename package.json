@@ -1,6 +1,6 @@
 {
   "name": "coredrive-rx",
-  "version": "1.29.0",
+  "version": "1.29.1",
   "private": false,
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -31,11 +31,12 @@
     "@capawesome/capacitor-app-update": "8.1.1",
     "@noble/ciphers": "2.0.1",
     "@noble/ed25519": "^3.2.0",
+    "leaflet": "1.9.4",
     "mqtt": "^5.10.1"
   },
   "devDependencies": {
     "@capacitor/android": "8.6.0",
-    "@capacitor/cli": "8.6.0",
+    "@capacitor/cli": "8.7.1",
     "vite": "^6.4.5"
   }
 }
