@@ -1,8 +1,8 @@
 name: Docker image
 # Builds the Caddy-served container (Dockerfile) and publishes it to GitHub Packages
 # as ghcr.io/<owner>/<repo>, one multi-arch image for linux/amd64 and linux/arm64:
-#   push to master → :master, :sha-<short>, :latest
-#   tag vX.Y.Z     → :X.Y.Z, :X.Y, :sha-<short>
+#   push to master → :master, :sha-<short>
+#   tag vX.Y.Z     → :X.Y.Z, :X.Y, :latest, :sha-<short>
 #   pull request   → both architectures built and smoke-tested, never pushed
 #
 # arm64 is held to the same bar as amd64: its image is run and smoke-tested (under QEMU),
@@ -14,9 +14,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Only the publish job may write packages; it asks for that itself.
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -70,6 +70,9 @@ jobs:
     needs: smoke
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     env:
       PLATFORMS: linux/amd64,linux/arm64
     steps:
@@ -88,12 +91,14 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
+          # auto: :latest goes with the semver tags below, so it follows vX.Y.Z releases
+          # (not pre-releases) and never master, which holds unreleased work.
+          flavor: latest=auto
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Log in to GitHub Packages
         uses: docker/login-action@v3
