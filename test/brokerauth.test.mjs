@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import * as ed from '@noble/ed25519';
 import {
-  AUTH_PASSWORD, AUTH_COMPANION_JWT, TOKEN_HEADER, MIN_TOKEN_TTL_SEC,
+  AUTH_PASSWORD, AUTH_COMPANION_JWT, TOKEN_HEADER, MIN_TOKEN_TTL_SEC, MAX_TOKEN_TTL_SEC,
   base64url, tokenUsername, tokenSigningInput, assembleToken, createBrokerToken, tokenFresh,
 } from '../src/brokerauth.js';
 
@@ -100,6 +100,12 @@ test('the broker check fails for another key, a tampered payload and an expired 
 test('createBrokerToken never makes a lifetime shorter than the minimum', async () => {
   const t = await createBrokerToken({ pubkey: PUB_HEX, sign, nowSec: 100, ttlSec: 0 });
   assert.strictEqual(t.exp - t.iat, MIN_TOKEN_TTL_SEC);
+});
+
+test('createBrokerToken never makes a lifetime longer than 24 hours', async () => {
+  const t = await createBrokerToken({ pubkey: PUB_HEX, sign, nowSec: 100, ttlSec: 1e9 });
+  assert.strictEqual(MAX_TOKEN_TTL_SEC, 86400);
+  assert.strictEqual(t.exp - t.iat, MAX_TOKEN_TTL_SEC);
 });
 
 test('createBrokerToken rejects a bad pubkey and a bad signature', async () => {

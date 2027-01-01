@@ -2,7 +2,7 @@
   "mqttUrl": "wss://broker.example:8084/ws",
   "mqttUsername": "coredrive-rx",
   "mqttPassword": "<publish-only EMQX account password>",
-  "_mqttAuth": "Optional. \"password\" (default) logs in with mqttUsername/mqttPassword. \"companion-jwt\" is for meshcore-mqtt-broker: on every connect the companion signs a short-lived token with its own key (username v1_<PUBKEY>), and mqttUsername/mqttPassword are not used. Needs companion firmware that can sign. mqttTokenAudience must equal the broker's AUTH_EXPECTED_AUDIENCE when that is set; mqttTokenTtlSec is the token lifetime (min 60).",
+  "_mqttAuth": "Optional. \"password\" (default) logs in with mqttUsername/mqttPassword. \"companion-jwt\" is for meshcore-mqtt-broker: on every connect the companion signs a short-lived token with its own key (username v1_<PUBKEY>), and mqttUsername/mqttPassword are not used. Needs companion firmware that can sign. mqttUrl must then be wss://. mqttTokenAudience is the host name of mqttUrl (used when empty; any other value is refused) and must equal the broker's AUTH_EXPECTED_AUDIENCE; mqttTokenTtlSec is the token lifetime (60 to 86400).",
   "mqttAuth": "password",
   "mqttTokenAudience": "",
   "mqttTokenTtlSec": 3600,

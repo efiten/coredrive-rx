@@ -108,23 +108,26 @@ checks that the key that signed the token is the one in the topic `meshcore/clie
 
 Broker side:
 - `ENABLE_CLIENT_TOPICS=true`, so it accepts `meshcore/client/*`.
-- `AUTH_EXPECTED_AUDIENCE=<your broker host>` and the same value in `mqttTokenAudience`, so a
-  token signed for your broker is refused by any other.
+- `AUTH_EXPECTED_AUDIENCE=<the host name of mqttUrl>`. Set it: the app signs every token for that
+  host, and only a broker that checks the audience refuses a token signed for another one.
 - Optionally `AUTH_MAX_TOKEN_AGE_SECONDS=3600` to refuse tokens that live longer than an hour.
   It applies to every publisher on the broker, observers included, so turn it on only once they
   all sign tokens with an `exp`.
 
 App side:
-- The companion signs a fresh token on connect, valid for `mqttTokenTtlSec` (default 3600). While
-  the broker link is down it signs a new one once half the lifetime is gone, so the next
-  reconnect is accepted; a session that stays up is never interrupted (the broker checks a token
-  only at connect).
+- The companion signs a fresh token on connect, valid for `mqttTokenTtlSec` (default 3600, at
+  least 60, at most 86400). While the broker link is down it signs a new one once half the
+  lifetime is gone, so the next reconnect is accepted; a session that stays up is never
+  interrupted (the broker checks a token only at connect).
 - **Companion firmware must support signing.** On firmware that cannot, the app says so on the
   connect screen and in the debug log, keeps capturing, and holds every reception in the queue.
 - The phone's clock sets the token's `iat`/`exp`. A clock behind by more than the lifetime makes
   every token look expired; with `AUTH_MAX_TOKEN_AGE_SECONDS` set, one more than 5 minutes ahead
   is refused too.
-- The token is a bearer credential until it expires, so serve the broker only over `wss://`.
+- The token is a bearer credential until it expires, so the app refuses a `config.json` whose
+  `mqttUrl` is not plain `wss://host[:port][/path]`, or whose `mqttTokenAudience` is another host
+  than the one in `mqttUrl`: a deployment cannot collect tokens that are valid at someone else's
+  broker.
 
 Example CoreDrive RX `config.json` for this setup (the optional keys of step 5 can be added as
 usual; `mqttUsername` and `mqttPassword` are left out):
@@ -149,8 +152,8 @@ and the matching part of the broker's `docker-compose.yml`:
 `mqttUrl` is the broker's WebSocket listener (`MQTT_WS_PORT`, 8883 by default) behind your TLS
 reverse proxy; use `wss://mqtt.yourdomain.com:8883` if TLS terminates on that port instead. The
 broker compares `aud` with `AUTH_EXPECTED_AUDIENCE` as an exact string: a bare host name, no
-`wss://`, port or trailing slash. Leaving `mqttTokenAudience` empty sends no `aud`, which a broker
-with `AUTH_EXPECTED_AUDIENCE` set refuses.
+`wss://`, port or trailing slash. Leaving `mqttTokenAudience` empty uses the host name of `mqttUrl`
+in lowercase; set it only if the broker spells its audience with capitals.
 
 ### 3. CoreScope server
 - Enable the coverage screen via its config flag (see CoreScope docs).
@@ -196,7 +199,7 @@ Put a `config.json` in the served directory (next to `index.html`). Start from t
 ```
 > `mqttPassword` is a **publish-only, ACL-constrained** account — it is shipped to browsers, so treat
 > it as shared, not a secret. With `"mqttAuth": "companion-jwt"` (step 2b) there is no password in
-> `config.json` at all; set `mqttTokenAudience` and, optionally, `mqttTokenTtlSec` instead. `resolveUrl` is optional (see CORS below); omit it and the app shows
+> `config.json` at all; `mqttTokenAudience` and `mqttTokenTtlSec` are optional. `resolveUrl` is optional (see CORS below); omit it and the app shows
 > heard-key prefixes instead of node names. `fullRfLog` is optional and **defaults to `true` when the key is absent**; when on,
 > packets the direct-only rule can't attribute (a DIRECT-route path, or noise) are queued and
 > published too, as diagnostic-only rows — never coverage. **This is pure waste unless the CoreScope
@@ -279,8 +282,8 @@ really is `aarch64`), and after pushing fails unless the published manifest list
 
 | Event | Tags on `ghcr.io/<owner>/<repo>` |
 |---|---|
-| push to `master` | `latest`, `master`, `sha-<short>` |
-| tag `vX.Y.Z` | `X.Y.Z`, `X.Y`, `sha-<short>` |
+| push to `master` (unreleased work) | `master`, `sha-<short>` |
+| tag `vX.Y.Z` | `latest`, `X.Y.Z`, `X.Y`, `sha-<short>` |
 | pull request | both architectures built and smoke-tested, not pushed |
 
 A new package is private on GitHub Packages until you make it public (package settings), or
@@ -291,8 +294,8 @@ upper snake case: `mqttUrl` → `RX_MQTT_URL`, `mqttTokenAudience` → `RX_MQTT_
 `fullRfLog` → `RX_FULL_RF_LOG`, and so on; `.env.example` lists them all. Only `RX_MQTT_URL` is
 required. A variable left unset or empty is left out of `config.json`, so the app's default
 applies. Booleans take `true`/`false` and numbers must be numbers: a bad value, a missing
-`RX_MQTT_URL` or an unknown `RX_MQTT_AUTH` stops the container with the variable's name in the
-log, rather than serving a config that silently turns something off.
+`RX_MQTT_URL`, an unknown `RX_MQTT_AUTH` or a token audience for another host stops the container
+with the variable's name in the log, rather than serving a config that silently turns something off.
 `RX_MQTT_PASSWORD_FILE` reads the password from a mounted secret instead of
 `RX_MQTT_PASSWORD`. With no `RX_MQTT_URL` at all, a `config.json` mounted at
 `/etc/coredrive-rx/config.json` (a ConfigMap, say) is served as it is.

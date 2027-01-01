@@ -15,7 +15,9 @@
 // leaves the companion, and the broker learns that this connection holds the key whose
 // topic, meshcore/client/{pubkey}/…, it publishes on. No shared secret is in config.json.
 //
-// A token is a bearer credential until `exp`: send it only over wss://, keep it short.
+// A token is a bearer credential until `exp`, for any broker that accepts its `aud`. So
+// src/config.js sends it only over wss://, caps its lifetime, and makes `aud` the host it
+// is sent to: a deployment must not be able to collect a token that another broker takes.
 
 export const AUTH_PASSWORD = 'password';
 export const AUTH_COMPANION_JWT = 'companion-jwt';
@@ -26,8 +28,20 @@ export const TOKEN_HEADER = { alg: 'Ed25519', typ: 'JWT' };
 export const DEFAULT_TOKEN_TTL_SEC = 3600;
 // Below a minute a token could expire between signing and CONNACK on a slow link.
 export const MIN_TOKEN_TTL_SEC = 60;
+// Whoever receives a token can publish as the companion until it expires.
+export const MAX_TOKEN_TTL_SEC = 24 * 3600;
 const SIGNATURE_SIZE = 64;
 const PUBKEY_RE = /^[0-9a-f]{64}$/i;
+
+// brokerHost returns the lowercase host name of a plain wss://host[:port][/path] URL, or
+// '' for anything else. Deliberately a strict pattern and not `new URL()`: mqtt.js picks
+// the host it connects to with the legacy url.parse, and the two disagree on odd input
+// (user:pass@, a backslash, other characters in the host). What this accepts, both read
+// the same. docker/config-from-env.jq has the same pattern.
+export function brokerHost(mqttUrl) {
+  const m = /^wss:\/\/([a-z0-9._-]+)(:[0-9]+)?(\/.*)?$/i.exec(String(mqttUrl ?? ''));
+  return m ? m[1].toLowerCase() : '';
+}
 
 // base64url: base64 with - and _ and no padding, as JWT segments are written.
 export function base64url(bytes) {
@@ -52,7 +66,7 @@ function encodeJson(obj) {
 }
 
 // tokenSigningInput returns "header.payload", the text the companion signs. `aud` is
-// left out when empty: the broker checks it only when its AUTH_EXPECTED_AUDIENCE is set.
+// left out when empty; src/config.js never leaves it empty for a companion-jwt login.
 export function tokenSigningInput({ pubkey, iat, exp, aud }) {
   const payload = { publicKey: checkPubkey(pubkey).toUpperCase() };
   if (aud) payload.aud = aud;
@@ -79,7 +93,7 @@ export function assembleToken(signingInput, signature) {
 export async function createBrokerToken({ pubkey, sign, nowSec, ttlSec, aud }) {
   const key = checkPubkey(pubkey);
   const iat = Math.floor(nowSec);
-  const exp = iat + Math.max(MIN_TOKEN_TTL_SEC, Math.floor(Number(ttlSec) || 0));
+  const exp = iat + Math.min(MAX_TOKEN_TTL_SEC, Math.max(MIN_TOKEN_TTL_SEC, Math.floor(Number(ttlSec) || 0)));
   const input = tokenSigningInput({ pubkey: key, iat, exp, aud });
   const signature = await sign(new TextEncoder().encode(input));
   return { token: assembleToken(input, signature), username: tokenUsername(key), pubkey: key.toLowerCase(), iat, exp };

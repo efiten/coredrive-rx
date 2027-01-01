@@ -95,3 +95,15 @@ test('a bad boolean, number or auth mode stops generation and names the variable
   assert.match(generate({ RX_MQTT_URL: 'wss://m', RX_UPLINK_SKIP_DAYS: 'soon' }).err, /RX_UPLINK_SKIP_DAYS=soon is not a number/);
   assert.match(generate({ RX_MQTT_URL: 'wss://m', RX_MQTT_AUTH: 'jwt' }).err, /RX_MQTT_AUTH must be password or companion-jwt/);
 });
+
+test('companion-jwt: a token audience for another host, or no wss://, stops generation', opts, () => {
+  const jwt = (url, aud = '') => generate({ RX_MQTT_AUTH: 'companion-jwt', RX_MQTT_URL: url, RX_MQTT_TOKEN_AUDIENCE: aud });
+  assert.match(jwt('wss://mqtt.example', 'other.example').err, /RX_MQTT_TOKEN_AUDIENCE=other\.example must be the host name of RX_MQTT_URL \(mqtt\.example\)/);
+  for (const url of ['ws://mqtt.example', 'wss://mqtt.example@evil.example/']) assert.match(jwt(url).err, /RX_MQTT_URL must look like wss:/, url);
+  for (const [url, aud] of [['wss://mqtt.example:8883/ws', 'MQTT.example'], ['wss://mqtt.example', '']]) {
+    const r = jwt(url, aud);
+    assert.equal(r.status, 0, r.err);
+    assert.equal(normalizeConfig(r.json).mqttTokenAudience, aud || 'mqtt.example');
+  }
+  assert.equal(generate({ RX_MQTT_URL: 'ws://localhost:8083' }).status, 0, 'password mode is not affected');
+});

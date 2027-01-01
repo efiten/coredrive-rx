@@ -37,6 +37,7 @@ import { createAccount, deviceNameFrom, transientError, signFailure } from './ac
 import { accountView } from './accountview.js';
 import { signWithCompanion, SignUnsupportedError } from './companionsign.js';
 import { AUTH_COMPANION_JWT, createBrokerToken, tokenFresh } from './brokerauth.js';
+import { createSingleFlight } from './singleflight.js';
 import { buildRfLogRecord } from './capture.js';
 import { heardKeyAfterVerify } from './advertsig.js';
 import { buildBatteryRequest, parseBattery, batteryDue, batteryText, batteryWarning } from './battery.js';
@@ -186,14 +187,11 @@ const state = {
   // dropped and came back while it ran (src/account.js signFailure).
   bleEpoch: 0,
   // Broker token (src/brokerauth.js, config mqttAuth "companion-jwt"). brokerToken: the
-  // last token the companion signed, re-used while fresh; brokerTokenInFlight: the
-  // signing under way, shared by concurrent callers; brokerTokenUnsupported: the
+  // last token the companion signed, re-used while fresh; brokerTokenUnsupported: the
   // companion whose firmware cannot sign, not asked again until the next connect;
   // brokerRetryTimer: the retry after a signing that failed for a passing reason.
   // uploadBlocked: why startPublisher built no publisher, for the connect step.
-  // publisherStarting: the startPublisher under way, so two callers never build two.
-  brokerToken: null, brokerTokenInFlight: null, brokerTokenUnsupported: null,
-  brokerRetryTimer: null, uploadBlocked: '', publisherStarting: null,
+  brokerToken: null, brokerTokenUnsupported: null, brokerRetryTimer: null, uploadBlocked: '',
   // authHintFor: the publisher whose refused token login has been explained in the log.
   authHintFor: null,
 };
@@ -1217,6 +1215,11 @@ function noteRegionInert() {
   dbg(why ? 'regions: inert — ' + why : 'regions: active — will ask repeaters as they are heard', why ? 'no' : 'ok');
 }
 
+// The signing and the startPublisher under way, each shared by concurrent callers and
+// cancelled by disconnectAll (src/singleflight.js), so neither outlives its connection.
+const tokenFlight = createSingleFlight();
+const publisherFlight = createSingleFlight();
+
 // brokerToken resolves a token the connected companion signed for the broker
 // (src/brokerauth.js), re-using the last one while it is fresh. Concurrent callers share
 // one signing. Rejects with the signing error: SignUnsupportedError for firmware that
@@ -1224,26 +1227,27 @@ function noteRegionInert() {
 function brokerToken(cfg) {
   const pubkey = state.companionPubkey;
   if (tokenFresh(state.brokerToken, pubkey, Math.floor(Date.now() / 1000))) return Promise.resolve(state.brokerToken);
-  if (!state.brokerTokenInFlight) {
-    state.brokerTokenInFlight = createBrokerToken({
+  return tokenFlight.run(async (checkConnected) => {
+    const tok = await createBrokerToken({
       pubkey,
       sign: (bytes) => signOnCompanion(bytes, pubkey),
       nowSec: Math.floor(Date.now() / 1000),
       ttlSec: cfg.mqttTokenTtlSec,
       aud: cfg.mqttTokenAudience,
-    }).then((tok) => {
-      state.brokerToken = tok;
-      dbg('broker token signed by the companion, valid until ' + new Date(tok.exp * 1000).toLocaleTimeString(), 'ok');
-      return tok;
-    }).finally(() => { state.brokerTokenInFlight = null; });
-  }
-  return state.brokerTokenInFlight;
+    });
+    checkConnected();
+    state.brokerToken = tok;
+    dbg('broker token signed by the companion, valid until ' + new Date(tok.exp * 1000).toLocaleTimeString(), 'ok');
+    return tok;
+  });
 }
 
 // brokerLogin returns the { username, password } the configured mqttAuth sends, or
 // null (with state.uploadBlocked saying why) when there is none to send yet. Nothing
-// it returns or logs ever carries the password or the token itself.
-async function brokerLogin(cfg) {
+// it returns or logs ever carries the password or the token itself. Throws when the
+// companion was disconnected meanwhile: what the signing ended with then says nothing
+// about the connection that exists now, so it must not block or retry anything there.
+async function brokerLogin(cfg, checkConnected) {
   if (cfg.mqttAuth !== AUTH_COMPANION_JWT) return { username: cfg.mqttUsername, password: cfg.mqttPassword };
   const pubkey = state.companionPubkey;
   if (!pubkey) {
@@ -1256,12 +1260,9 @@ async function brokerLogin(cfg) {
   }
   try {
     const tok = await brokerToken(cfg);
-    if (state.companionPubkey !== pubkey) {
-      state.uploadBlocked = 'another companion connected while the token was signed';
-      return null;
-    }
     return { username: tok.username, password: tok.token };
   } catch (e) {
+    checkConnected();
     if (e instanceof SignUnsupportedError) {
       // No retry: the firmware will not learn to sign during this connection. The queue
       // keeps every reception, and a companion with newer firmware uploads them.
@@ -1309,13 +1310,13 @@ function refreshBrokerToken() {
 // Split out of connectAll so a config that only arrives on a LATER retry can bring
 // uploading up on its own, without the user reconnecting the companion. Single-flight:
 // with a broker token there is an await (the signing) before the publisher exists, and
-// two callers in that window must not build two clients.
+// two callers in that window must not build two clients. Rejects when the companion is
+// disconnected before the broker answered.
 function startPublisher() {
-  if (!state.publisherStarting) state.publisherStarting = startPublisherOnce().finally(() => { state.publisherStarting = null; });
-  return state.publisherStarting;
+  return publisherFlight.run(startPublisherOnce);
 }
 
-async function startPublisherOnce() {
+async function startPublisherOnce(checkConnected) {
   if (state.publisher) {
     if (state.publisher.connected()) return true;
     // Never ADOPT a publisher that is not connected. It has its own 4 s reconnect loop,
@@ -1328,7 +1329,8 @@ async function startPublisherOnce() {
   const cfg = getConfig();
   if (!cfg || !cfg.mqttUrl) return false;
   state.uploadBlocked = '';
-  const login = await brokerLogin(cfg);
+  const login = await brokerLogin(cfg, checkConnected);
+  checkConnected(); // never build a publisher for a connection that ended during the signing
   if (!login) return false;
   state.publisher = new Publisher({ url: cfg.mqttUrl, username: login.username, password: login.password, clientId: state.companionPubkey });
   state.publisher.onStatus(onBrokerStatus);
@@ -1721,7 +1723,7 @@ function onBrokerStatus(s, arg, id) {
     const cfg = getConfig();
     if (cfg && cfg.mqttAuth === AUTH_COMPANION_JWT && /not authori[sz]ed|bad user ?name or password/i.test(msg) && state.authHintFor !== id) {
       state.authHintFor = id;
-      dbg('the broker refused the companion token: check mqttTokenAudience against its AUTH_EXPECTED_AUDIENCE, that it runs ENABLE_CLIENT_TOPICS, and the phone clock', 'no');
+      dbg('the broker refused the companion token: check that its AUTH_EXPECTED_AUDIENCE is the host name of mqttUrl (' + cfg.mqttTokenAudience + '), that it runs ENABLE_CLIENT_TOPICS, and the phone clock', 'no');
     }
   }
   renderBroker();
@@ -2239,6 +2241,10 @@ function stopRfSampler() {
 
 async function disconnectAll(keepProgress) {
   state.connected = false;
+  // Before anything else, and before the await on the BLE disconnect below: a signature
+  // that still arrives must not build a publisher.
+  tokenFlight.cancel();
+  publisherFlight.cancel();
   state.msg.wait = createMsgWait(); // the count was this connection's; the MeshCore app takes over
   state.msg.channels = [];
   state.msg.channelsTried = false;

@@ -250,3 +250,25 @@ test('setPassword before connect() only changes the options', () => {
   p.setPassword('new');
   assert.strictEqual(p.opts.password, 'new');
 });
+
+// mqtt.js raises neither 'connect' nor 'error' when the server accepts the socket and
+// never answers, nor when the client is ended. A disconnect during such a connect left
+// connect() pending, and the next startPublisher waited on it forever.
+test('end() rejects a connect() the broker never answered', async (t) => {
+  const { createServer } = await import('node:net');
+  const sockets = [];
+  const server = createServer((s) => { sockets.push(s); s.on('error', () => {}); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { sockets.forEach((s) => s.destroy()); server.close(); });
+  const p = new Publisher({ url: 'mqtt://127.0.0.1:' + server.address().port, clientId: 'c' });
+  const accepted = new Promise((r) => server.once('connection', r));
+  let settled = false;
+  const connecting = p.connect().finally(() => { settled = true; });
+  connecting.catch(() => {});
+  await accepted;
+  await tick();
+  assert.strictEqual(settled, false);
+  p.end();
+  await assert.rejects(Promise.race([connecting, new Promise((r) => setTimeout(r, 1000))]), /closed before the broker answered/);
+  assert.doesNotThrow(() => p.end(), 'ending twice is harmless');
+});

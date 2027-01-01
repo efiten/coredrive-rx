@@ -57,3 +57,12 @@ def num($k; $e):
 | if (.mqttUrl // "") == "" then error("RX_MQTT_URL is required") else . end
 | if .mqttAuth != null and (.mqttAuth | IN("password", "companion-jwt") | not)
     then error("RX_MQTT_AUTH must be password or companion-jwt, not \(.mqttAuth)") else . end
+# The companion-jwt rules of src/config.js (brokerHost): the token goes only over wss://,
+# and only to the host its audience names.
+| if .mqttAuth == "companion-jwt" then
+    ((.mqttUrl | capture("^wss://(?<h>[a-z0-9._-]+)(:[0-9]+)?(/.*)?$"; "i") | .h | ascii_downcase) // "") as $host
+    | if $host == "" then error("RX_MQTT_URL must look like wss://host[:port][/path] when RX_MQTT_AUTH is companion-jwt")
+      elif .mqttTokenAudience != null and (.mqttTokenAudience | ascii_downcase) != $host
+        then error("RX_MQTT_TOKEN_AUDIENCE=\(.mqttTokenAudience) must be the host name of RX_MQTT_URL (\($host))")
+      else . end
+  else . end
